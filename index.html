@@ -47,9 +47,24 @@ main{order:3;padding:8px 16px 30px;width:100%}.hidden{display:none!important}
 @media(min-width:700px){.topbar{flex-direction:column;justify-content:center;text-align:center;padding:26px 18px 12px}.logo{justify-content:center}.logout-mobile{display:none}.logout-settings{display:flex!important}.fab{display:none!important}.kpis{grid-template-columns:repeat(4,1fr)}.hero-value{font-size:52px}.hello h2{font-size:32px}main{padding:12px 32px 40px}}
 @media(max-width:699px){.add-bar{display:none!important}.logout-settings{display:none!important}}
 @media(min-width:900px){body{padding-bottom:0}.app{padding-bottom:36px;border-left:1px solid var(--line);border-right:1px solid var(--line)}nav{position:static;background:transparent;border:0;padding:0 32px}.nav-inner{background:#fff;border:1px solid var(--line);border-radius:16px;padding:6px;justify-content:center;gap:8px;max-width:560px}nav button{flex-direction:row;gap:7px;font-size:12px;padding:10px 17px}}
+
+.splash{position:fixed;inset:0;background:var(--dark);z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;transition:opacity .45s ease,visibility .45s ease}
+.splash.hide{opacity:0;visibility:hidden;pointer-events:none}
+.splash .logo-mark{width:86px;height:86px;border-radius:26px;font-size:37px;box-shadow:0 18px 50px rgba(190,210,73,.18)}
+.splash h1{color:#fff;font-size:30px;letter-spacing:-1px}
+.splash p{color:#9BA39D;font-size:12px;letter-spacing:.4px}
+.splash .splash-bar{width:54px;height:3px;border-radius:99px;background:rgba(255,255,255,.14);overflow:hidden;margin-top:8px}
+.splash .splash-bar i{display:block;height:100%;width:0;background:var(--lime);animation:splashLoad 3s linear forwards}
+@keyframes splashLoad{to{width:100%}}
 </style>
 </head>
 <body>
+<div id="splash" class="splash">
+  <div class="logo-mark">M+</div>
+  <h1>Marge+</h1>
+  <p>La marge, enfin claire.</p>
+  <div class="splash-bar"><i></i></div>
+</div>
 <div class="app">
 <header class="topbar">
   <div class="logo"><div class="logo-mark">M+</div><div><h1>Marge+</h1><p id="modeLabel">Restaurant & boutique</p></div></div>
@@ -174,6 +189,12 @@ function saveNewShop(){const name=el('shopName').value.trim(),mode=el('shopMode'
 function openSavedShop(id){if(!state.savedShops)return;const i=state.savedShops.findIndex(x=>x.id===id);if(i<0)return;const t=state.savedShops[i];if((state.items||[]).length||(state.sales||[]).length)state.savedShops.push(shopSnapshot());state.savedShops=state.savedShops.filter(x=>x.id!==id);state.currentShopId=t.id;state.shopName=t.name;state.mode=t.mode;state.items=t.items||[];state.fixed=num(t.fixed);state.sales=t.sales||[];state.currency=t.currency||state.currency;state.minMargin=num(t.minMargin)||500;save();renderAll();go('accueil');toast('Boutique ouverte')}
 function loadDemo(){const email='demo@margeplus.app',data={mode:'restaurant',fixed:120000,sales:[],shopName:'Restaurant Démo',currentShopId:uid(),savedShops:[],currency:'XOF',minMargin:500,items:[{id:uid(),type:'dish',name:'Riz au poulet',sellingPrice:1500,portions:10,ingredients:[{name:'Riz',price:3500},{name:'Poulet',price:6000},{name:'Tomate',price:2000},{name:'Huile',price:1500},{name:'Gaz',price:1200}]},{id:uid(),type:'dish',name:'Attiéké poisson',sellingPrice:1200,portions:8,ingredients:[{name:'Attiéké',price:2500},{name:'Poisson',price:4000},{name:'Tomate',price:1500},{name:'Huile',price:800},{name:'Gaz',price:900}]}]};state={mode:'restaurant',items:data.items,fixed:data.fixed,sales:[],shopName:data.shopName,currentShopId:data.currentShopId,savedShops:[],user:{email,shopName:'Restaurant Démo',loggedIn:true},accounts:[{email,pass:hashPass('12345'),shopName:'Restaurant Démo',data}],activeEmail:email,lastEmail:email,forceSignup:false,currency:'XOF',minMargin:500};save();renderAll();go('accueil')}
 renderAll();
+setTimeout(()=>{
+  const sp=el('splash');
+  if(sp){sp.classList.add('hide');setTimeout(()=>sp.remove(),500)}
+  if(state.user&&state.user.loggedIn){go('accueil')}
+  else{state.forceSignup=true;save();renderAll()}
+},3000);
 </script>
 </body>
 </html>

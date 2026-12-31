@@ -84,6 +84,12 @@ body.dark .onboard{background:#0B0F0E}
 body.dark .logout-mobile{background:#121816;border-color:#26302C;color:#F2F5F1}
 @media(min-width:900px){body.dark nav{background:transparent}body.dark .nav-inner{background:#121816}}
 </style>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Marge+">
 </head>
 <body>
 <div id="splash" class="splash">
@@ -270,6 +276,5 @@ setTimeout(()=>{
   if(state.user&&state.user.loggedIn){go('accueil')}
   else{state.forceSignup=true;save();renderAll()}
 },3000);
-</script>
-</body>
+if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('./sw.js').catch(()=>{})})}</script></body>
 </html>

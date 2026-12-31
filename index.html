@@ -258,7 +258,7 @@ function closeForgot(){const e=document.getElementById('forgotOverlay');if(e)e.r
 async function sendReset(){
   const email=(document.getElementById('forgotEmail').value||'').trim().toLowerCase();if(!/^\S+@\S+\.\S+$/.test(email))return;
   const b=document.getElementById('forgotSend');b.disabled=true;b.textContent='Envoi...';b.style.opacity='.7';
-  const {error}=await db.auth.resetPasswordForEmail(email,{redirectTo:location.origin+'/'});closeForgot();
+  const {error}=await db.auth.resetPasswordForEmail(email,{redirectTo:'https://marge-plus.vercel.app/'});closeForgot();
   if(error)return notice('Envoi impossible',error.message,'error');
   notice('Email envoyé','Si un compte existe avec '+email+', un lien de réinitialisation vient d’être envoyé. Pensez à vérifier les spams.','info');
 }
@@ -273,12 +273,15 @@ async function saveNewPassword(){
   if(p1.length<6)return notice('Mot de passe trop court','Utilisez au moins 6 caractères.','error');
   if(p1!==p2)return notice('Mots de passe différents','Les deux mots de passe ne correspondent pas.','error');
   const b=document.getElementById('newPassSave');b.disabled=true;b.textContent='Enregistrement...';
+  const {data:{session}}=await db.auth.getSession();
+  if(!session){const e=document.getElementById('newPassOverlay');if(e)e.remove();return notice('Lien expiré','Ce lien de réinitialisation n’est plus valide. Recommencez depuis Mot de passe oublié.','error')}
   const {error}=await db.auth.updateUser({password:p1});const e=document.getElementById('newPassOverlay');if(e)e.remove();
   if(error)return notice('Modification impossible',error.message,'error');
   notice('Mot de passe modifié','Votre nouveau mot de passe est actif. Vous pouvez maintenant vous connecter.','info');
 }
 function closeReport(){const r=document.getElementById('reportOverlay');if(r)r.remove()}
 function exportData(){openReportPeriod()}
+function closePeriod(){const e=document.getElementById('periodOverlay');if(e)e.remove()}
 function openReportPeriod(){
   const old=document.getElementById('periodOverlay');if(old)old.remove();
   const today=new Date().toISOString().slice(0,10);
@@ -293,19 +296,9 @@ function openReportPeriod(){
   +'<button onclick="openReport(\'custom\')" style="width:100%;background:#05090A;color:#fff;border:0;border-radius:12px;padding:13px;font-weight:800;margin-bottom:8px">Afficher le rapport</button><button onclick="closePeriod()" style="width:100%;background:transparent;border:0;color:#6E7370;padding:6px;font-weight:700">Annuler</button></div>';
   document.body.appendChild(d);
 }
-function closePeriod(){const e=document.getElementById('periodOverlay');if(e)e.remove()}
 function salesInRange(key,from,to){
   const sales=state.sales||[],now=new Date(),start=new Date();start.setHours(0,0,0,0);
-  return sales.filter(x=>{
-    const dt=new Date(x.date);
-    if(key==='all')return true;
-    if(key==='today')return dt>=start;
-    if(key==='7'){const s=new Date(start);s.setDate(s.getDate()-6);return dt>=s&&dt<=now}
-    if(key==='30'){const s=new Date(start);s.setDate(s.getDate()-29);return dt>=s&&dt<=now}
-    if(key==='month'){const s=new Date(now.getFullYear(),now.getMonth(),1);return dt>=s&&dt<=now}
-    if(key==='custom'){const a=from?new Date(from+'T00:00:00'):null,b=to?new Date(to+'T23:59:59'):null;return (!a||dt>=a)&&(!b||dt<=b)}
-    return true;
-  });
+  return sales.filter(x=>{const dt=new Date(x.date);if(key==='all')return true;if(key==='today')return dt>=start;if(key==='7'){const s=new Date(start);s.setDate(s.getDate()-6);return dt>=s&&dt<=now}if(key==='30'){const s=new Date(start);s.setDate(s.getDate()-29);return dt>=s&&dt<=now}if(key==='month'){const s=new Date(now.getFullYear(),now.getMonth(),1);return dt>=s&&dt<=now}if(key==='custom'){const a=from?new Date(from+'T00:00:00'):null,b=to?new Date(to+'T23:59:59'):null;return (!a||dt>=a)&&(!b||dt<=b)}return true});
 }
 function openReport(key){
   const from=document.getElementById('repFrom')?document.getElementById('repFrom').value:'';
@@ -371,8 +364,9 @@ async function downloadPdfReport(){
   const xref=out.length;out+='xref\n0 '+objs.length+'\n0000000000 65535 f \n';
   for(let i=1;i<objs.length;i++){out+=(offsets[i]||0).toString().padStart(10,'0')+' 00000 n \n'}
   out+='trailer\n<< /Size '+objs.length+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF';
-  const blob=new Blob([out],{type:'application/pdf'}),name='rapport-margeplus-'+new Date().toISOString().slice(0,10)+'.pdf',file=new File([blob],name,{type:'application/pdf'});
-  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'Rapport Marge+'});return}catch(e){if(e.name==='AbortError')return}}
+  const blob=new Blob([out],{type:'application/pdf'});
+  const safe=(state.shopName||'Mon entreprise').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-+|-+$/g,'')||'Mon-entreprise';
+  const name='Rapport - '+safe+' - '+new Date().toISOString().slice(0,10)+'.pdf';
   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
 function openForm(id){const ed=id?(state.items||[]).find(x=>x.id===id):null,dish=state.mode==='restaurant';el('modalTitle').textContent=(ed?'Modifier ':'Ajouter ')+(dish?'un plat':'un article');let b='';if(dish){const ings=ed?ed.ingredients:[{name:'',price:''}];b='<div class="field"><label>Nom du plat</label><input id="fName" value="'+(ed?esc(ed.name):'')+'"></div><div class="grid2"><div class="field"><label>Prix de vente</label><input id="fPrice" type="number" value="'+(ed?fmtInput(ed.sellingPrice):'')+'"></div><div class="field"><label>Plats obtenus avec cette recette</label><input id="fPortions" type="number" value="'+(ed?ed.portions:1)+'"></div></div><label>Ingrédients</label><div id="ingList">'+ings.map(ingRow).join('')+'</div><button class="btn soft sm" data-action="add-ing" style="margin:4px 0 12px">+ Ingrédient</button><div class="note">Entrez le prix total utilisé pour ce plat.</div><div style="height:12px"></div><button class="btn dark block" data-action="save" data-id="'+(ed?ed.id:'')+'">Enregistrer</button>'+(ed?'<div style="height:8px"></div><button class="btn danger block" data-action="delete" data-id="'+ed.id+'">Supprimer</button>':'')}else{b='<div class="field"><label>Nom de l’article</label><input id="fName" value="'+(ed?esc(ed.name):'')+'"></div><div class="grid2"><div class="field"><label>Prix du lot</label><input id="fLot" type="number" value="'+(ed?fmtInput(ed.lotPrice):'')+'"></div><div class="field"><label>Unités/lot</label><input id="fUnits" type="number" value="'+(ed?ed.unitsPerLot:12)+'"></div></div><div class="grid2"><div class="field"><label>Transport</label><input id="fTransport" type="number" value="'+(ed?fmtInput(ed.transport):0)+'"></div><div class="field"><label>Prix unitaire</label><input id="fPrice" type="number" value="'+(ed?fmtInput(ed.sellingPrice):'')+'"></div></div><div class="grid2"><div class="field"><label>Stock</label><input id="fStock" type="number" value="'+(ed&&ed.stockQty!==undefined?ed.stockQty:0)+'"></div><div class="field"><label>Alerte</label><input id="fAlert" type="number" value="'+(ed&&ed.stockAlert!==undefined?ed.stockAlert:5)+'"></div></div><button class="btn dark block" data-action="save" data-id="'+(ed?ed.id:'')+'">Enregistrer</button>'+(ed?'<div style="height:8px"></div><button class="btn danger block" data-action="delete" data-id="'+ed.id+'">Supprimer</button>':'')}el('modalBody').innerHTML=b;el('modal').classList.remove('hidden')}
@@ -396,11 +390,13 @@ async function bootAuth(){
   catch(e){console.error('Session Supabase:',e);state.user=null;state.forceSignup=true}
   if(sp){sp.classList.add('hide');setTimeout(()=>sp.remove(),500)}
   renderAll();if(state.user&&state.user.loggedIn){go('accueil')}
+  const h=location.hash||'',q=location.search||'';
+  if(h.includes('type=recovery')||q.includes('type=recovery')||q.includes('code=')){setTimeout(()=>openNewPassword(),1200)}
 }
 setTimeout(bootAuth,3000);
 db.auth.onAuthStateChange((event,session)=>{
   if(event==='SIGNED_OUT'){state.user=null;state.activeEmail=null;state.etablissementId=null;state.forceSignup=true;renderAll()}
-  if(event==='PASSWORD_RECOVERY'){setTimeout(()=>openNewPassword(),100)}
+  if(event==='PASSWORD_RECOVERY'){setTimeout(()=>openNewPassword(),200)}
 });
 </script>
 </body>

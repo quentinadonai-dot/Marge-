@@ -121,7 +121,7 @@ body.dark .logout-mobile{background:#121816;border-color:#26302C;color:#F2F5F1}
     <div class="form-card" style="text-align:left;margin-bottom:14px">
       <div class="field"><label>Nom de la boutique</label><input id="signupName" placeholder="Ex : Chez Awa"></div>
       <div class="field"><label>Email</label><input id="signupEmail" type="email" placeholder="vous@exemple.com"></div>
-      <div class="field"><label>Mot de passe</label><input id="signupPass" type="password" placeholder="Au moins 4 caractères"></div>
+      <div class="field"><label>Mot de passe</label><input id="signupPass" type="password" placeholder="Au moins 6 caractères"></div>
       <div class="field" style="margin-bottom:0"><label>Devise de la boutique</label><select id="signupCurrency"><option value="XOF">FCFA (XOF)</option><option value="EUR">Euro (EUR)</option><option value="USD">Dollar (USD)</option></select></div>
     </div>
     <button class="mode-btn" data-action="signup" data-mode="restaurant"><span class="mode-ico">🍽️</span><span><b>Créer un compte restaurant</b><small>Recettes, marge par plat, simulateur</small></span></button>
@@ -147,9 +147,13 @@ body.dark .logout-mobile{background:#121816;border-color:#26302C;color:#F2F5F1}
 <div id="errorModal" class="modal center hidden"><div class="confirm"><div class="cico" style="background:var(--red-soft);color:var(--red);font-weight:900">!</div><h2>Connexion impossible</h2><p id="errorText" style="color:var(--red);font-weight:700"></p><button class="btn dark block" data-action="close-error">Réessayer</button></div></div>
 <div id="noticeModal" class="modal center hidden"><div class="confirm"><div class="cico" id="noticeIcon">ℹ️</div><h2 id="noticeTitle">Information</h2><p id="noticeText"></p><button id="noticeBtn" class="btn dark block" data-action="close-notice">C'est compris</button></div></div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 
 const KEY='margeplus_v5';
+const SUPABASE_URL='https://magqocntahkwnhaacbrz.supabase.co';
+const SUPABASE_ANON_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1hZ3FvY250YWhrd25oYWFjYnJ6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg2NzAxMTQsImV4cCI6MjExNDI0NjExNH0.TiIEim5QLTVUtArEVZ9ZGuVFdcmBkFICwXCcrbKIT_E';
+const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 let state=loadState(), filter='all';
 function loadState(){try{const r=localStorage.getItem(KEY);if(r){const s=JSON.parse(r);s.accounts=s.accounts||[];s.theme=s.theme||'light';return s;}}catch(e){}return{mode:null,items:[],fixed:0,sales:[],shopName:'Mon établissement',currentShopId:null,savedShops:[],user:null,accounts:[],activeEmail:null,lastEmail:'',forceSignup:false,currency:'XOF',minMargin:500,theme:'light'};}
 function num(v){return Number(v)||0}
@@ -166,7 +170,52 @@ function el(id){return document.getElementById(id)}
 function hashPass(p){let h=0;for(let i=0;i<p.length;i++){h=((h<<5)-h)+p.charCodeAt(i);h|=0}return 'h'+Math.abs(h).toString(16)}
 function currentData(){return{mode:state.mode,items:state.items||[],fixed:num(state.fixed),sales:state.sales||[],shopName:state.shopName||'Mon établissement',currentShopId:state.currentShopId,savedShops:state.savedShops||[],currency:state.currency||'XOF',minMargin:num(state.minMargin)||500}}
 function applyData(d){d=d||{};state.mode=d.mode||'boutique';state.items=d.items||[];state.fixed=num(d.fixed);state.sales=d.sales||[];state.shopName=d.shopName||'Mon établissement';state.currentShopId=d.currentShopId||uid();state.savedShops=d.savedShops||[];state.currency=d.currency||'XOF';state.minMargin=num(d.minMargin)||500}
-function save(){if(state.activeEmail&&state.accounts){const a=state.accounts.find(x=>x.email===state.activeEmail);if(a){a.data=currentData();a.shopName=state.shopName}}localStorage.setItem(KEY,JSON.stringify(state))}
+let cloudTimer=null;
+function save(){localStorage.setItem(KEY,JSON.stringify(state));if(state.user&&state.user.loggedIn){clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>{cloudSave()},700)}}
+async function cloudSave(){
+  if(!state.user||!state.user.loggedIn)return;
+  if(!state.etablissementId){await ensureEstablishment()}
+  if(!state.etablissementId)return;
+  const payload={mode:state.mode,items:state.items||[],fixed:num(state.fixed),sales:state.sales||[],shopName:state.shopName,currency:state.currency,minMargin:num(state.minMargin)||500,savedShops:state.savedShops||[],theme:state.theme||'light'};
+  const {error}=await db.from('etablissements').update({nom:state.shopName,type:state.mode,devise:state.currency,data:payload}).eq('id',state.etablissementId);
+  if(error)console.error('Sauvegarde Supabase:',error.message);
+}
+async function ensureEstablishment(){
+  if(!state.user||!state.user.id)return;
+  if(state.etablissementId)return;
+  const nom=state.shopName||'Mon établissement';
+  const {data,error}=await db.from('etablissements').insert({owner_id:state.user.id,nom,type:state.mode||'boutique',devise:state.currency||'XOF',data:currentData()}).select().single();
+  if(error){console.error('Création établissement:',error.message);return}
+  state.etablissementId=data.id;
+}
+async function loadCloud(user){
+  const {data,error}=await db.from('etablissements').select('*').eq('owner_id',user.id).order('created_at',{ascending:true}).limit(1).maybeSingle();
+  if(error)console.error('Chargement Supabase:',error.message);
+  let row=data;
+  if(!row){
+    const nom=user.user_metadata?.nom||state.shopName||'Mon établissement';
+    const activite=user.user_metadata?.activite||'boutique';
+    const devise=user.user_metadata?.devise||'XOF';
+    const {data:created,error:err}=await db.from('etablissements').insert({owner_id:user.id,nom,type:activite,devise,data:{}}).select().single();
+    if(err){console.error('Création établissement:',err.message)}
+    row=created;
+  }
+  const d=(row&&row.data)||{};
+  state.mode=d.mode||row?.type||'boutique';
+  state.items=d.items||[];
+  state.fixed=num(d.fixed);
+  state.sales=d.sales||[];
+  state.shopName=d.shopName||row?.nom||'Mon établissement';
+  state.savedShops=d.savedShops||[];
+  state.currency=d.currency||row?.devise||'XOF';
+  state.minMargin=num(d.minMargin)||500;
+  state.theme=d.theme||state.theme||'light';
+  state.etablissementId=row?.id||null;
+  state.user={id:user.id,email:user.email,shopName:state.shopName,loggedIn:true};
+  state.activeEmail=user.email;
+  state.forceSignup=false;
+  localStorage.setItem(KEY,JSON.stringify(state));
+}
 function costOf(it){if(it.type==='dish'){return (it.ingredients||[]).reduce((s,x)=>s+num(x.price),0)/Math.max(1,num(it.portions))}return (num(it.lotPrice)+num(it.transport))/Math.max(1,num(it.unitsPerLot))}
 function marginOf(it){return num(it.sellingPrice)-costOf(it)}
 function pctOf(it){const p=num(it.sellingPrice);return p>0?marginOf(it)/p*100:0}
@@ -177,7 +226,35 @@ if(a==='signup')signup(t.dataset.mode);else if(a==='tab')go(t.dataset.tab);else 
 function renderAll(){if(!state.user){if(state.forceSignup||!(state.accounts&&state.accounts.length)){el('onboard').classList.remove('hidden');el('login').classList.add('hidden')}else{el('onboard').classList.add('hidden');el('login').classList.remove('hidden');if(el('loginEmail'))el('loginEmail').value=state.lastEmail||''}return}if(!state.user.loggedIn){el('onboard').classList.add('hidden');el('login').classList.remove('hidden');if(el('loginEmail'))el('loginEmail').value=state.user.email||'';return}el('onboard').classList.add('hidden');el('login').classList.add('hidden');el('modeLabel').textContent=state.mode==='restaurant'?'Mode restaurant':'Mode boutique';el('navLabel').textContent=state.mode==='restaurant'?'Plats':'Articles';renderHome();renderItems();renderSimulator();renderSettings()}
 function go(tab){document.querySelectorAll('main>section').forEach(s=>s.classList.add('hidden'));el('page-'+tab).classList.remove('hidden');document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));el('fab').classList.toggle('hidden',tab!=='articles');renderAll()}
 function greeting(){const n=state.shopName||'mon commerce',h=new Date().getHours();let p;if(h>=5&&h<12)p=['Bonjour '+n+' 👋','Bonjour '+n+', prêt pour une belle journée ?','Bonjour '+n+', commençons en douceur.'];else if(h>=12&&h<17)p=['Bon après-midi '+n+' ☀️','Bon après-midi '+n+', gardez le rythme.','Bon après-midi '+n+', une vente à la fois.'];else if(h>=17&&h<23)p=['Bonsoir '+n+' 🌙','Bonsoir '+n+', la journée se termine bientôt.','Bonsoir '+n+', prenez le temps de souffler.'];else p=['Encore debout, '+n+' ?','Qu’est-ce qui vous tracasse, '+n+' ?','Le sommeil est en retard, n’est-ce pas '+n+' ?','Il est tard, '+n+'. Reposez-vous, demain sera plus clair.'];return p[Math.floor(Math.random()*p.length)]}
-function signup(mode){const name=el('signupName').value.trim(),email=el('signupEmail').value.trim().toLowerCase(),pass=el('signupPass').value;if(!name)return notice('Inscription','Entrez le nom de votre boutique.','error');if(!/^\S+@\S+\.\S+$/.test(email))return notice('Inscription','Entrez un email valide.','error');if(pass.length<4)return notice('Inscription','Le mot de passe doit contenir au moins 4 caractères.','error');if((state.accounts||[]).some(a=>a.email===email))return notice('Compte existant','Un compte existe déjà avec cet email. Connectez-vous plutôt.','error');const currency=el('signupCurrency').value||'XOF';const minMargin=currency==='XOF'?500:1;const data={mode,items:[],fixed:0,sales:[],shopName:name,currentShopId:uid(),savedShops:[],currency,minMargin};state.accounts=state.accounts||[];state.accounts.push({email,pass:hashPass(pass),shopName:name,data});state.activeEmail=email;state.lastEmail=email;state.user={email,shopName:name,loggedIn:true};state.forceSignup=false;state.currency=currency;state.minMargin=minMargin;applyData(data);save();renderAll();go('accueil');toast('Bienvenue sur Marge+')}
+async function signup(mode){
+  const name=el('signupName').value.trim(),email=el('signupEmail').value.trim().toLowerCase(),pass=el('signupPass').value;
+  if(!name)return notice('Inscription','Entrez le nom de votre boutique.','error');
+  if(!/^\S+@\S+\.\S+$/.test(email))return notice('Inscription','Entrez un email valide.','error');
+  if(pass.length<6)return notice('Inscription','Le mot de passe doit contenir au moins 6 caractères.','error');
+  const currency=el('signupCurrency').value||'XOF';
+  const btn=document.querySelector('[data-action="signup"][data-mode="'+mode+'"]');
+  if(btn){btn.disabled=true;btn.style.opacity='.6'}
+  const {data,error}=await db.auth.signUp({email,password:pass,options:{data:{nom:name,activite:mode,devise:currency}}});
+  if(btn){btn.disabled=false;btn.style.opacity='1'}
+  if(error)return notice('Inscription impossible',error.message,'error');
+  if(!data.session){
+    return notice('Vérifiez votre email','Un lien de confirmation a été envoyé à '+email+'. Cliquez dessus, puis revenez vous connecter.','info');
+  }
+  state.user={id:data.user.id,email,shopName:name,loggedIn:true};
+  state.shopName=name;state.mode=mode;state.currency=currency;state.minMargin=currency==='XOF'?500:1;
+  state.items=[];state.sales=[];state.fixed=0;state.savedShops=[];state.etablissementId=null;
+  state.activeEmail=email;state.lastEmail=email;state.forceSignup=false;
+  await ensureEstablishment();await cloudSave();
+  renderAll();go('accueil');toast('Bienvenue sur Marge+');
+}
+async function loginUser(){
+  const email=el('loginEmail').value.trim().toLowerCase(),pass=el('loginPass').value;
+  if(!email||!pass)return showError('Entrez votre email et votre mot de passe.');
+  const {data,error}=await db.auth.signInWithPassword({email,password:pass});
+  if(error)return showError('Email ou mot de passe incorrect.');
+  await loadCloud(data.user);
+  renderAll();go('accueil');toast('Bon retour !');
+}
 function loginUser(){const email=el('loginEmail').value.trim().toLowerCase(),pass=el('loginPass').value,acc=(state.accounts||[]).find(a=>a.email===email);if(!acc||acc.pass!==hashPass(pass))return showError('Email ou mot de passe incorrect.');state.activeEmail=email;state.lastEmail=email;state.user={email,shopName:acc.shopName,loggedIn:true};state.forceSignup=false;applyData(acc.data||{});save();renderAll();go('accueil');toast('Bon retour !')}
 function showError(msg){el('errorText').textContent=msg;el('errorModal').classList.remove('hidden')}
 function closeError(){el('errorModal').classList.add('hidden');if(el('loginPass')){el('loginPass').value='';el('loginPass').focus()}}
@@ -191,8 +268,16 @@ function showMarginNotice(){const items=state.items||[],ms=items.map(marginOf),a
 function showLossNotice(id){const it=(state.items||[]).find(x=>x.id===id);if(it)notice('Produit vendu à perte',it.name+' : coût réel '+fmtUp(costOf(it))+' pour un prix de vente de '+fmtUp(it.sellingPrice)+'. Augmentez le prix ou réduisez le coût.','error')}
 function openConfirm(kind){const r=kind==='reset';el('confirmTitle').textContent=r?'Effacer toutes les données ?':'Se déconnecter ?';el('confirmText').textContent=r?'Cette action supprimera définitivement vos plats, articles, ventes et réglages. Elle est irréversible.':'Vous allez quitter votre espace. Vos données restent enregistrées sur ce téléphone.';const y=el('confirmYes');y.textContent=r?'Oui, tout effacer':'Oui, me déconnecter';y.dataset.action=r?'confirm-reset':'confirm-logout';y.className='btn block '+(r?'danger':'dark');el('confirmModal').classList.remove('hidden')}
 function closeConfirm(){el('confirmModal').classList.add('hidden')}
-function doLogout(){if(state.user){if(state.activeEmail)save();state.user.loggedIn=false;state.activeEmail=null;state.forceSignup=false;localStorage.setItem(KEY,JSON.stringify(state))}closeConfirm();renderAll()}
-function resetAll(){if(state.activeEmail&&state.accounts){const acc=state.accounts.find(a=>a.email===state.activeEmail),blank={mode:state.mode,items:[],fixed:0,sales:[],shopName:state.shopName,currentShopId:state.currentShopId,savedShops:[],currency:state.currency,minMargin:state.minMargin};if(acc)acc.data=blank;applyData(blank);save()}closeConfirm();renderAll();toast('Données du compte effacées')}
+async function doLogout(){
+  await db.auth.signOut();
+  state.user=null;state.activeEmail=null;state.forceSignup=true;state.etablissementId=null;
+  localStorage.setItem(KEY,JSON.stringify(state));
+  closeConfirm();renderAll();
+}
+function resetAll(){
+  const blank={mode:state.mode,items:[],fixed:0,sales:[],shopName:state.shopName,currentShopId:state.currentShopId,savedShops:[],currency:state.currency,minMargin:state.minMargin};
+  applyData(blank);save();closeConfirm();renderAll();toast('Données du compte effacées');
+}
 function toast(m){const t=document.createElement('div');t.className='toast';t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),1800)}
 function renderHome(){const items=state.items||[],sales=state.sales||[],margins=items.map(marginOf),avg=margins.length?margins.reduce((a,b)=>a+b,0)/margins.length:0,minM=num(state.minMargin)||500,totalCA=sales.reduce((s,x)=>s+num(x.price)*num(x.qty),0),totalProfit=sales.reduce((s,x)=>s+(num(x.price)-num(x.cost))*num(x.qty),0),restock=sales.reduce((s,x)=>s+num(x.cost)*num(x.qty),0),best=items.length?items.reduce((a,b)=>marginOf(a)>marginOf(b)?a:b):null,loss=items.filter(i=>marginOf(i)<=0),low=state.mode==='boutique'?items.filter(i=>num(i.stockQty)<=num(i.stockAlert)):[];let alerts='';loss.forEach(i=>alerts+='<div class="alert bad" data-action="loss-alert" data-id="'+i.id+'"><span class="dot"></span><div><h4>'+esc(i.name)+' se vend à perte</h4><p>Coût réel '+fmtUp(costOf(i))+' · prix '+fmtUp(i.sellingPrice)+'. Touchez pour voir le détail.</p></div></div>');low.forEach(i=>alerts+='<div class="alert warn" data-action="stock-alert" data-id="'+i.id+'"><span class="dot"></span><div><h4>Stock bas : '+esc(i.name)+'</h4><p>Il reste '+num(i.stockQty)+' unité(s). Touchez pour voir le détail.</p></div></div>');if(items.length&&avg<minM){alerts+='<div class="alert warn" data-action="margin-alert"><span class="dot"></span><div><h4>Marge moyenne trop basse</h4><p>'+fmt(avg)+' de marge moyenne, sous votre seuil de '+fmtUp(minM)+'. Touchez pour voir le détail.</p></div></div>';}if(!alerts)alerts='<div class="alert ok"><span class="dot"></span><div><h4>Tout est sous contrôle</h4><p>Vos marges sont positives.</p></div></div>';const bestBlock=best?'<div class="item-card" data-action="edit" data-id="'+best.id+'"><div class="item-top"><div><div class="item-name">'+esc(best.name)+'</div><div class="item-meta">Votre meilleure marge</div></div><span class="badge good">'+pct(pctOf(best))+'</span></div><div class="bar"><i style="width:'+Math.max(4,Math.min(100,pctOf(best)))+'%"></i></div><div class="item-stats"><div>Coût réel<b>'+fmtUp(costOf(best))+'</b></div><div>Prix<b>'+fmtUp(best.sellingPrice)+'</b></div><div>Marge<b style="color:var(--green)">'+fmt(marginOf(best))+'</b></div></div></div>':'';el('page-accueil').innerHTML='<div class="hello"><h2>'+greeting()+'</h2><p>Voici la santé de votre commerce aujourd’hui.</p></div><div class="hero"><div class="hero-label">Bénéfice total</div><div class="hero-value">'+fmt(totalProfit)+'</div><div class="hero-sub">'+(sales.length?'Calculé sur '+sales.length+' vente(s).':'Enregistrez une vente pour voir votre bénéfice total.')+'</div><div class="hero-meta"><div>Chiffre d’affaires<b>'+fmt(totalCA)+'</b></div><div>Ravitaillement<b>'+fmtUp(restock)+'</b></div><div>Ventes<b>'+sales.length+'</b></div></div></div><div class="kpis"><div class="kpi"><small>'+((state.mode==='restaurant')?'Plats':'Articles')+'</small><b>'+items.length+'</b><span class="trend">Enregistrés</span></div><div class="kpi" style="background:'+(avg<0?'var(--red-soft)':(avg<minM?'var(--amber-soft)':'var(--green-soft)'))+';border-color:'+(avg<0?'#F5D2CE':(avg<minM?'#F2E3B5':'#CFE5D7'))+'"><small>Marge moyenne</small><b style="color:'+(avg<0?'var(--red)':(avg<minM?'var(--amber)':'var(--green)'))+'">'+fmt(avg)+'</b></div><div class="kpi"><small>Meilleure marge</small><b>'+(best?fmt(marginOf(best)):'-')+'</b></div><div class="kpi"><small>Alertes</small><b>'+(loss.length+low.length+(avg<minM?1:0))+'</b></div></div><div class="section-head"><h3>À surveiller</h3></div>'+alerts+'<div class="section-head"><h3>Votre meilleure marge</h3></div>'+(bestBlock||'<div class="empty"><span class="ico">📊</span><h3>Pas encore de données</h3><p>Ajoutez un plat ou un article.</p><button class="btn" data-action="add">+ Ajouter</button></div>')+'<div style="height:12px"></div><button class="btn dark block" data-action="tab" data-tab="simulateur">Simuler mes ventes ↗</button>'}
 function renderItems(){const all=state.items||[];let list=all;if(filter==='good')list=all.filter(i=>marginOf(i)>0&&pctOf(i)>=15);if(filter==='low')list=all.filter(i=>marginOf(i)>0&&pctOf(i)<15);if(filter==='bad')list=all.filter(i=>marginOf(i)<=0);let cards=list.map(i=>{const m=marginOf(i),p=pctOf(i),cls=m<=0?'bad':(p<15?'low':'good'),label=m<=0?'À perte':(p<15?'Marge faible':'Rentable'),meta=i.type==='dish'?i.ingredients.length+' ingrédient(s) · '+i.portions+' portion(s)':i.unitsPerLot+' unité(s)/lot'+(i.stockQty!==undefined?' · stock '+i.stockQty:'');const acts='<div style="display:flex;gap:6px;margin-top:10px;align-items:center;flex-wrap:wrap"><button class="btn dark sm" data-action="sale" data-id="'+i.id+'">+ Enregistrer une vente</button>'+((state.mode==='boutique'&&i.type==='product')?'<button class="btn soft sm" data-action="stock" data-id="'+i.id+'" data-delta="-1">− 1</button><button class="btn soft sm" data-action="stock" data-id="'+i.id+'" data-delta="1">+ 1</button>':'')+'</div>';return '<div class="item-card" data-action="edit" data-id="'+i.id+'"><div class="item-top"><div><div class="item-name">'+esc(i.name)+'</div><div class="item-meta">'+meta+'</div></div><span class="badge '+cls+'">'+label+'</span></div><div class="bar"><i class="'+(cls==='good'?'':cls)+'" style="width:'+Math.max(4,Math.min(100,p))+'%"></i></div><div class="item-stats"><div>Coût réel<b>'+fmtUp(costOf(i))+'</b></div><div>Prix<b>'+fmtUp(i.sellingPrice)+'</b></div><div>Marge<b style="color:'+(m>=0?'var(--green)':'var(--red)')+'">'+fmt(m)+' · '+pct(p)+'</b></div></div>'+acts+'</div>'}).join('');if(!all.length)cards='<div class="empty"><span class="ico">'+(state.mode==='restaurant'?'🍲':'🛍️')+'</span><h3>Aucun élément</h3><p>Ajoutez votre premier '+(state.mode==='restaurant'?'plat':'article')+'.</p><button class="btn" data-action="add">+ Ajouter</button></div>';else if(!list.length)cards='<div class="empty"><span class="ico">🔎</span><h3>Aucun résultat</h3><p>Changez le filtre.</p></div>';el('page-articles').innerHTML='<div class="hello"><h2>Mes '+(state.mode==='restaurant'?'plats':'articles')+'</h2><p>'+all.length+' élément(s)</p></div><div class="toolbar"><button class="chip '+(filter==='all'?'active':'')+'" data-action="filter" data-filter="all">Tous</button><button class="chip '+(filter==='good'?'active':'')+'" data-action="filter" data-filter="good">Rentables</button><button class="chip '+(filter==='low'?'active':'')+'" data-action="filter" data-filter="low">Marge faible</button><button class="chip '+(filter==='bad'?'active':'')+'" data-action="filter" data-filter="bad">À perte</button></div>'+cards+'<div style="height:10px"></div><button class="btn dark block add-bar" data-action="add">+ Ajouter '+(state.mode==='restaurant'?'un plat':'un article')+'</button>'}
@@ -267,12 +352,21 @@ function openSavedShop(id){if(!state.savedShops)return;const i=state.savedShops.
 function loadDemo(){const email='demo@margeplus.app',data={mode:'restaurant',fixed:120000,sales:[],shopName:'Restaurant Démo',currentShopId:uid(),savedShops:[],currency:'XOF',minMargin:500,items:[{id:uid(),type:'dish',name:'Riz au poulet',sellingPrice:1500,portions:10,ingredients:[{name:'Riz',price:3500},{name:'Poulet',price:6000},{name:'Tomate',price:2000},{name:'Huile',price:1500},{name:'Gaz',price:1200}]},{id:uid(),type:'dish',name:'Attiéké poisson',sellingPrice:1200,portions:8,ingredients:[{name:'Attiéké',price:2500},{name:'Poisson',price:4000},{name:'Tomate',price:1500},{name:'Huile',price:800},{name:'Gaz',price:900}]}]};state={mode:'restaurant',items:data.items,fixed:data.fixed,sales:[],shopName:data.shopName,currentShopId:data.currentShopId,savedShops:[],user:{email,shopName:'Restaurant Démo',loggedIn:true},accounts:[{email,pass:hashPass('12345'),shopName:'Restaurant Démo',data}],activeEmail:email,lastEmail:email,forceSignup:false,currency:'XOF',minMargin:500,theme:state.theme||'light'};save();renderAll();go('accueil')}
 applyTheme();
 renderAll();
-setTimeout(()=>{
+async function bootAuth(){
   const sp=el('splash');
+  try{
+    const {data:{session}}=await db.auth.getSession();
+    if(session){await loadCloud(session.user)}
+    else{state.user=null;state.forceSignup=true}
+  }catch(e){console.error('Session Supabase:',e);state.user=null;state.forceSignup=true}
   if(sp){sp.classList.add('hide');setTimeout(()=>sp.remove(),500)}
+  renderAll();
   if(state.user&&state.user.loggedIn){go('accueil')}
-  else{state.forceSignup=true;save();renderAll()}
-},3000);
+}
+setTimeout(bootAuth,3000);
+db.auth.onAuthStateChange((event,session)=>{
+  if(event==='SIGNED_OUT'){state.user=null;state.activeEmail=null;state.etablissementId=null;state.forceSignup=true;renderAll()}
+});
 </script>
 </body>
 </html>
